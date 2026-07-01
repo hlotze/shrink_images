@@ -1,0 +1,403 @@
+#!/bin/bash
+
+
+set -euo pipefail
+
+# Farben und Symbole
+if [[ -t 1 ]]; then
+    C_RESET=$'\033[0m'
+    C_RED=$'\033[0;31m'
+    C_GREEN=$'\033[0;32m'
+    C_YELLOW=$'\033[1;33m'
+    C_BLUE=$'\033[0;34m'
+    C_CYAN=$'\033[0;36m'
+    C_BOLD=$'\033[1m'
+else
+    C_RESET=''
+    C_RED=''
+    C_GREEN=''
+    C_YELLOW=''
+    C_BLUE=''
+    C_CYAN=''
+    C_BOLD=''
+fi
+
+show_help() {
+cat << EOF
+${C_BOLD}${C_BLUE}📚 shrink_images - für illustrierte Buchprojekte${C_RESET}
+
+Verkleinert PNG-, JPG-, JPEG- und GIF-Dateien und speichert sie als JPEG,
+im Zielverzeichnis mit gleicher Unterordnerstruktur.
+Standardmäßig in Farbe mit sRGB-Farbraum und Qualität 65, optional als
+Graustufen mit Rec709Luminance und Qualität 55.
+Die Ausgabequalität ist bewusst moderat gewählt, um die Dateigröße
+deutlich zu reduzieren, während die visuelle Qualität für Buchillustrationen
+erhalten bleibt. Standardmäßig wird die maximale Breite auf 1600 Pixel
+begrenzt; kleinere Bilder werden nicht hochskaliert. Die Resize-Geometrie
+kann über eine Option angepasst werden.
+Die EXIF-Ausrichtung wird angewendet, transparente Flächen werden vor der
+JPEG-Konvertierung weiß hinterlegt und bei animierten GIFs wird nur das erste
+Einzelbild verwendet.
+
+${C_BOLD}${C_YELLOW}Verwendung${C_RESET}
+  ${C_GREEN}shrink_images${C_RESET} -i QUELLVERZEICHNIS -o ZIELVERZEICHNIS [OPTIONEN]
+
+${C_BOLD}${C_YELLOW}Optionen${C_RESET}
+  ${C_GREEN}-i${C_RESET}, ${C_GREEN}--input${C_RESET} DIR      Eingangsverzeichnis
+  ${C_GREEN}-o${C_RESET}, ${C_GREEN}--output${C_RESET} DIR     Ausgabeverzeichnis
+  ${C_GREEN}-f${C_RESET}, ${C_GREEN}--filter${C_RESET} MASK    Einschlussfilter, mehrfach verwendbar
+  ${C_GREEN}-x${C_RESET}, ${C_GREEN}--exclude${C_RESET} MASK   Ausschlussfilter, mehrfach verwendbar
+  ${C_GREEN}-r${C_RESET}, ${C_GREEN}--resize${C_RESET} WERT    ImageMagick-Resize-Geometrie (Standard: 1600x>)
+  ${C_GREEN}-g${C_RESET}, ${C_GREEN}--grayscale${C_RESET}      Graustufen (Rec709Luminance, Gamma 0.85, Qualität 55)
+  ${C_GREEN}-n${C_RESET}, ${C_GREEN}--dry-run${C_RESET}        Probelauf, keine Dateien oder Verzeichnisse anlegen
+  ${C_GREEN}-h${C_RESET}, ${C_GREEN}--help${C_RESET}           Diese Hilfe anzeigen
+
+${C_BOLD}${C_YELLOW}Standardwerte${C_RESET}
+  🌈 Farbe: sRGB, Qualität 65
+  🖤 Graustufen: Rec709Luminance, Gamma 0.85, Qualität 55
+  📏 Resize-Geometrie: 1600x> (max. 1600 Pixel breit, ohne Hochskalieren)
+
+${C_BOLD}${C_YELLOW}Voraussetzung${C_RESET}
+  Benötigt ${C_GREEN}ImageMagick${C_RESET} (Befehl: magick)
+
+${C_BOLD}${C_YELLOW}Installation${C_RESET}
+  macOS (Homebrew)
+    ${C_CYAN}brew install imagemagick${C_RESET}
+
+  Ubuntu / Debian
+    ${C_CYAN}sudo apt install imagemagick${C_RESET}
+
+  Fedora
+    ${C_CYAN}sudo dnf install ImageMagick${C_RESET}
+
+${C_BOLD}${C_YELLOW}Beispiele${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o bilder_optimiert${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o bilder_optimiert --resize '1200x>'${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o bilder_optimiert -r '1200x800'${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o bilder_optimiert -r '1920x1080>'${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o bilder_optimiert --dry-run${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o out --grayscale${C_RESET}
+
+${C_BOLD}${C_YELLOW}Filter-Beispiele${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o out -f '*.jpg'${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o out -f '*.jpg' -f '*.png'${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o out -f 'sw_*'${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o out -f '*Rigi*'${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o out -x '*_thumb*'${C_RESET}
+  ${C_CYAN}shrink_images -i bilder -o out -f '*.jpg' -x 'sw_*'${C_RESET}
+
+${C_BOLD}${C_GREEN}✓ Tipp:${C_RESET} Erst mit ${C_GREEN}--dry-run${C_RESET} testen, um die erwartete Platzersparnis zu prüfen.
+EOF
+}
+
+human_size() {
+    local bytes="$1"
+    awk -v b="$bytes" 'BEGIN {
+        split("B KB MB GB TB", u)
+        i=1
+        while (b >= 1024 && i < 5) {
+            b /= 1024
+            i++
+        }
+        printf "%.2f %s", b, u[i]
+    }'
+}
+
+# Ermittelt auch für noch nicht vorhandene Verzeichnisse einen absoluten,
+# normalisierten Pfad. Vorhandene symbolische Links werden dabei aufgelöst.
+canonicalize_future_dir() {
+    local path="$1"
+    local suffix=""
+    local part
+    local canonical_base
+
+    if [[ "$path" != /* ]]; then
+        path="$PWD/$path"
+    fi
+
+    while [[ ! -e "$path" ]]; do
+        part="${path##*/}"
+        suffix="/$part$suffix"
+        path="${path%/*}"
+        [[ -n "$path" ]] || path="/"
+    done
+
+    if [[ ! -d "$path" ]]; then
+        echo "Fehler: Ein Bestandteil des Zielpfads ist kein Verzeichnis: $path" >&2
+        return 1
+    fi
+
+    canonical_base="$(cd "$path" && pwd -P)"
+    awk -v path="$canonical_base$suffix" 'BEGIN {
+        count = split(path, parts, "/")
+        depth = 0
+        for (i = 1; i <= count; i++) {
+            if (parts[i] == "" || parts[i] == ".")
+                continue
+            if (parts[i] == "..") {
+                if (depth > 0)
+                    depth--
+                continue
+            }
+            stack[++depth] = parts[i]
+        }
+        result = ""
+        for (i = 1; i <= depth; i++)
+            result = result "/" stack[i]
+        print (result == "" ? "/" : result)
+    }'
+}
+
+INPUT_DIR=""
+OUTPUT_DIR=""
+DRY_RUN=false
+FILTERS=()
+EXCLUDES=()
+GRAYSCALE=false
+RESIZE_GEOMETRY='1600x>'
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -i|--input)
+            INPUT_DIR="$2"
+            shift 2
+            ;;
+        -o|--output)
+            OUTPUT_DIR="$2"
+            shift 2
+            ;;
+        -f|--filter)
+            FILTERS+=("$2")
+            shift 2
+            ;;
+        -x|--exclude)
+            EXCLUDES+=("$2")
+            shift 2
+            ;;
+        -r|--resize)
+            if [[ $# -lt 2 || -z "$2" ]]; then
+                echo "Fehler: $1 benötigt eine Resize-Geometrie, z. B. '1600x>'." >&2
+                exit 1
+            fi
+            RESIZE_GEOMETRY="$2"
+            shift 2
+            ;;
+        -g|--grayscale)
+            GRAYSCALE=true
+            shift
+            ;;
+        -n|--dry-run)
+            DRY_RUN=true
+            shift
+            ;;
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        *)
+            echo "Unbekannte Option: $1"
+            echo
+            show_help
+            exit 1
+            ;;
+    esac
+done
+
+if [[ -z "$INPUT_DIR" || -z "$OUTPUT_DIR" ]]; then
+    echo "Fehler: Eingangs- und Ausgabeverzeichnis müssen angegeben werden."
+    echo
+    show_help
+    exit 1
+fi
+
+if ! command -v magick >/dev/null 2>&1; then
+    echo "Fehler: ImageMagick (magick) wurde nicht gefunden."
+    echo "Installationshinweise siehe: shrink_images --help oder man shrink_images"
+    exit 1
+fi
+
+if [[ ! -d "$INPUT_DIR" ]]; then
+    echo "Fehler: Eingangsverzeichnis existiert nicht: $INPUT_DIR"
+    exit 1
+fi
+
+INPUT_DIR="$(cd "$INPUT_DIR" && pwd -P)"
+OUTPUT_DIR="$(canonicalize_future_dir "$OUTPUT_DIR")"
+
+# Ein Ziel innerhalb der Quelle würde beim laufenden Durchlauf erneut gefunden.
+case "$OUTPUT_DIR/" in
+    "$INPUT_DIR/"*)
+        echo "Fehler: Das Ausgabeverzeichnis darf nicht im Eingangsverzeichnis liegen."
+        echo "Quelle: $INPUT_DIR"
+        echo "Ziel  : $OUTPUT_DIR"
+        exit 1
+        ;;
+esac
+
+if [[ "$DRY_RUN" != true ]]; then
+    mkdir -p "$OUTPUT_DIR"
+fi
+
+TOTAL_ORIGINAL=0
+TOTAL_ESTIMATED=0
+
+printf "${C_BOLD}${C_BLUE}🔎 Suche Bilder in:${C_RESET} %s\n" "$INPUT_DIR"
+
+if [[ ${#FILTERS[@]:-0} -gt 0 ]]; then
+    printf "${C_CYAN}🏷️  Filter:${C_RESET} %s\n" "${FILTERS[*]}"
+else
+    printf "${C_CYAN}🏷️  Filter:${C_RESET} *\n"
+fi
+
+if [[ ${#EXCLUDES[@]:-0} -gt 0 ]]; then
+    printf "${C_CYAN}🚫 Ausschlüsse:${C_RESET} %s\n" "${EXCLUDES[*]}"
+else
+    printf "${C_CYAN}🚫 Ausschlüsse:${C_RESET} (keine)\n"
+fi
+
+printf "${C_CYAN}📏 Resize:${C_RESET} %s\n" "$RESIZE_GEOMETRY"
+
+if [[ "$GRAYSCALE" == true ]]; then
+    printf "${C_YELLOW}🖤 Modus:${C_RESET} Graustufen (Rec709Luminance, Gamma 0.85, Qualität 55)\n"
+else
+    printf "${C_YELLOW}🌈 Modus:${C_RESET} Farbe (sRGB, Qualität 65)\n"
+fi
+
+#---------------------------------------
+# gamma-Werte für Graustufen:
+# bedarfsweise ändern
+#---------------------------------------
+# 0.95 - sehr leicht heller
+# 0.90 - leicht heller
+# 0.85 - deutlich heller (aktuell)
+# 0.80 - kräftig heller
+# 0.75 - kann bereits ausgewaschen wirken
+#---------------------------------------
+if [[ "$GRAYSCALE" == true ]]; then
+    MAGICK_OPTIONS=(
+        -auto-orient
+        -background white
+        -alpha remove
+        -alpha off
+        -grayscale Rec709Luminance
+        -gamma 0.85
+        -resize "$RESIZE_GEOMETRY"
+        -quality 55
+    )
+else
+    MAGICK_OPTIONS=(
+        -auto-orient
+        -background white
+        -alpha remove
+        -alpha off
+        -colorspace RGB
+        -resize "$RESIZE_GEOMETRY"
+        -colorspace sRGB
+        -quality 65
+    )
+fi
+
+while read -r f; do
+    filename="$(basename "$f")"
+
+    if [[ ${#FILTERS[@]} -gt 0 ]]; then
+        matched=false
+        for pattern in "${FILTERS[@]}"; do
+            if [[ "$filename" == $pattern ]]; then
+                matched=true
+                break
+            fi
+        done
+
+        if [[ "$matched" != true ]]; then
+            continue
+        fi
+    fi
+
+    excluded=false
+    for pattern in "${EXCLUDES[@]-}"; do
+        if [[ "$filename" == $pattern ]]; then
+            excluded=true
+            break
+        fi
+    done
+
+    if [[ "$excluded" == true ]]; then
+        continue
+    fi
+
+    printf "${C_GREEN}✅ Treffer:${C_RESET} %s\n" "$filename"
+
+    rel_path="${f#$INPUT_DIR/}"
+    rel_dir="$(dirname "$rel_path")"
+    base_name="$(basename "$f")"
+    target_name="${base_name%.*}.jpeg"
+    target_file="$OUTPUT_DIR/$rel_dir/$target_name"
+
+    # Animierte GIFs werden bewusst auf ihr erstes Einzelbild reduziert.
+    source_file="$f"
+    case "${f##*.}" in
+        [Gg][Ii][Ff]) source_file="${f}[0]" ;;
+    esac
+
+    original_size=$(stat -f%z "$f" 2>/dev/null || stat -c%s "$f")
+
+    estimated_size=$(magick "$source_file" \
+        "${MAGICK_OPTIONS[@]}" \
+        jpeg:- 2>/dev/null | wc -c | tr -d ' ')
+
+    savings=$((original_size - estimated_size))
+
+    printf "\n${C_BLUE}────────────────────────────────────────${C_RESET}\n"
+    printf "📥 Quelle    : %s\n" "$f"
+    printf "📤 Ziel      : %s\n" "$target_file"
+    printf "📦 Original  : %s (%s Bytes)\n" "$(human_size "$original_size")" "$original_size"
+    printf "🗜️  Neu       : %s (%s Bytes)\n" "$(human_size "$estimated_size")" "$estimated_size"
+    printf "💾 Ersparnis : ${C_GREEN}%s${C_RESET} (%s Bytes)\n" "$(human_size "$savings")" "$savings"
+
+    TOTAL_ORIGINAL=$((TOTAL_ORIGINAL + original_size))
+    TOTAL_ESTIMATED=$((TOTAL_ESTIMATED + estimated_size))
+
+    if [[ "$DRY_RUN" == true ]]; then
+        continue
+    fi
+
+    mkdir -p "$OUTPUT_DIR/$rel_dir"
+
+    magick "$source_file" \
+        "${MAGICK_OPTIONS[@]}" \
+        "$target_file"
+
+done < <(
+    find "$INPUT_DIR" -type f \( \
+        -iname '*.png' -o \
+        -iname '*.jpg' -o \
+        -iname '*.jpeg' -o \
+        -iname '*.gif' \
+    \)
+)
+
+TOTAL_SAVINGS=$((TOTAL_ORIGINAL - TOTAL_ESTIMATED))
+
+if [[ $TOTAL_ORIGINAL -gt 0 ]]; then
+    SAVINGS_PERCENT=$(awk -v o="$TOTAL_ORIGINAL" -v s="$TOTAL_SAVINGS" 'BEGIN { printf "%.1f", (s/o)*100 }')
+else
+    SAVINGS_PERCENT="0"
+fi
+
+echo
+printf '%0.s=' {1..70}
+echo
+
+printf "${C_BOLD}${C_BLUE}📊 Gesamtstatistik${C_RESET}\n"
+printf "📦 Originalgröße : %s\n" "$(human_size "$TOTAL_ORIGINAL")"
+printf "🗜️  Neue Größe   : %s\n" "$(human_size "$TOTAL_ESTIMATED")"
+printf "💾 Ersparnis     : ${C_GREEN}%s${C_RESET}\n" "$(human_size "$TOTAL_SAVINGS")"
+printf "📉 Reduktion     : ${C_GREEN}%s %%${C_RESET}\n" "$SAVINGS_PERCENT"
+
+echo
+if [[ "$DRY_RUN" == true ]]; then
+    printf "${C_YELLOW}🧪 Probelauf abgeschlossen – keine Dateien wurden geschrieben.${C_RESET}\n"
+else
+    printf "${C_GREEN}🎉 Verarbeitung abgeschlossen.${C_RESET}\n"
+fi

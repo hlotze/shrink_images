@@ -1,0 +1,247 @@
+.TH SHRINK_IMAGES 1 "2026-06-28" "shrink_images" "Dienstprogramme"
+.SH NAME
+shrink_images \- Bilder verkleinern und als JPEG speichern
+.SH SYNOPSIS
+.B shrink_images
+.BI \-i " QUELLVERZEICHNIS"
+.BI \-o " ZIELVERZEICHNIS"
+.RI [ OPTIONEN ]
+.SH BESCHREIBUNG
+.B shrink_images
+verarbeitet PNG-, JPG-, JPEG- und GIF-Dateien aus einem
+Quellverzeichnis und speichert sie als JPEG im Zielverzeichnis.
+Die Unterordnerstruktur bleibt erhalten.
+.PP
+Standardmäßig werden Farbbilder im sRGB-Farbraum mit
+JPEG-Qualität 65
+erzeugt. Im Graustufenmodus werden Rec709Luminance, Gamma 0.85 und
+JPEG-Qualität 55 verwendet.
+.PP
+Die Ausgabequalität ist bewusst moderat gewählt,
+um die Dateigröße
+deutlich zu reduzieren und zugleich die visuelle Qualität für
+Buchillustrationen zu erhalten.
+.PP
+Die voreingestellte Resize-Geometrie ist
+.BR 1600x> .
+Damit wird die Breite auf höchstens 1600 Pixel begrenzt, ohne kleinere
+Bilder hochzuskalieren. Eine andere ImageMagick-Geometrie kann mit
+.B \-r
+oder
+.B \-\-resize
+angegeben werden.
+.PP
+Die EXIF-Ausrichtung wird angewendet. Transparente Flächen werden vor der
+JPEG-Konvertierung weiß hinterlegt. Bei animierten GIF-Dateien wird
+nur das
+erste Einzelbild verarbeitet.
+.SH OPTIONEN
+.TP
+.BI \-i " DIR"
+.TQ
+.BI \-\-input " DIR"
+Quellverzeichnis mit den zu verarbeitenden Bildern. Diese Option ist
+erforderlich.
+.TP
+.BI \-o " DIR"
+.TQ
+.BI \-\-output " DIR"
+Zielverzeichnis für die erzeugten JPEG-Dateien. Diese Option ist
+erforderlich. Das Zielverzeichnis darf nicht innerhalb des
+Quellverzeichnisses liegen.
+.TP
+.BI \-f " MASKE"
+.TQ
+.BI \-\-filter " MASKE"
+Nur Dateinamen verarbeiten, die zur angegebenen Shell-Maske passen.
+Die Option kann mehrfach angegeben werden. Masken sollten in einfache
+Anführungszeichen gesetzt werden, damit die Shell sie nicht vorzeitig
+auflöst.
+.TP
+.BI \-x " MASKE"
+.TQ
+.BI \-\-exclude " MASKE"
+Dateinamen ausschließen, die zur angegebenen Shell-Maske passen.
+Die Option kann mehrfach angegeben werden.
+.TP
+.BI \-r " GEOMETRIE"
+.TQ
+.BI \-\-resize " GEOMETRIE"
+ImageMagick-Geometrie für die Größenänderung.
+Der Standardwert ist
+.BR 1600x> .
+Das Seitenverhältnis bleibt erhalten, sofern die Geometrie nicht den
+Operator
+.B !
+enthält.
+.TP
+.B \-g
+.TQ
+.B \-\-grayscale
+Graustufenmodus mit Rec709Luminance, Gamma 0.85 und JPEG-Qualität 55
+verwenden.
+.TP
+.B \-n
+.TQ
+.B \-\-dry-run
+Probelauf durchführen. Die erwarteten Dateigrößen und
+die Ersparnis
+werden
+berechnet, aber es werden keine Dateien oder Verzeichnisse angelegt.
+.TP
+.B \-h
+.TQ
+.B \-\-help
+Kurzhilfe anzeigen und das Programm beenden.
+.SH STANDARDWERTE
+.TP
+Farbe
+sRGB-Farbraum und JPEG-Qualität 65.
+.TP
+Graustufen
+Rec709Luminance, Gamma 0.85 und JPEG-Qualität 55.
+.TP
+Resize-Geometrie
+.B 1600x>
+– höchstens 1600 Pixel breit und ohne Hochskalieren kleinerer Bilder.
+.SH RESIZE-GEOMETRIE
+Eine Geometrie der Form
+.B BREITExHÖHE
+passt das Bild proportional in den angegebenen Begrenzungsrahmen ein.
+Das ursprüngliche Seitenverhältnis bleibt dabei erhalten.
+.PP
+Der Operator
+.B >
+verhindert das Hochskalieren kleinerer Bilder. Beispielsweise verkleinert
+.B 1200x800>
+nur Bilder, die größer als der angegebene Begrenzungsrahmen sind.
+.PP
+Der Operator
+.B !
+erzwingt dagegen exakt die angegebene Breite und Höhe und kann dadurch zu
+Verzerrungen führen.
+.SH BEISPIELE
+Alle unterstützten Bilder mit der Standardgeometrie
+.B 1600x>
+verarbeiten:
+.PP
+.EX
+shrink_images \-i bilder \-o bilder_optimiert
+.EE
+.PP
+Die Breite auf höchstens 1200 Pixel begrenzen und nicht hochskalieren:
+.PP
+.EX
+shrink_images \-i bilder \-o bilder_optimiert \-r '1200x>'
+.EE
+.PP
+Bilder proportional in einen Rahmen von 1200 mal 800 Pixel einpassen:
+.PP
+.EX
+shrink_images \-i bilder \-o bilder_optimiert \-r '1200x800'
+.EE
+.PP
+Bilder proportional in einen Rahmen von 1920 mal 1080 Pixel einpassen,
+ohne kleinere Bilder hochzuskalieren:
+.PP
+.EX
+shrink_images \-i bilder \-o bilder_optimiert \-r '1920x1080>'
+.EE
+.PP
+Einen Probelauf durchführen:
+.PP
+.EX
+shrink_images \-i bilder \-o bilder_optimiert \-\-dry-run
+.EE
+.PP
+Graustufen erzeugen:
+.PP
+.EX
+shrink_images \-i bilder \-o out \-\-grayscale
+.EE
+.SH FILTER-BEISPIELE
+Nur JPG-Dateien verarbeiten:
+.PP
+.EX
+shrink_images \-i bilder \-o out \-f '*.jpg'
+.EE
+.PP
+Nur JPG- und PNG-Dateien verarbeiten:
+.PP
+.EX
+shrink_images \-i bilder \-o out \-f '*.jpg' \-f '*.png'
+.EE
+.PP
+Nur Dateinamen verarbeiten, die mit
+.B sw_
+beginnen:
+.PP
+.EX
+shrink_images \-i bilder \-o out \-f 'sw_*'
+.EE
+.PP
+Nur Dateinamen verarbeiten, die
+.B Rigi
+enthalten:
+.PP
+.EX
+shrink_images \-i bilder \-o out \-f '*Rigi*'
+.EE
+.PP
+Dateinamen ausschließen, die auf ein Vorschaubild hinweisen:
+.PP
+.EX
+shrink_images \-i bilder \-o out \-x '*_thumb*'
+.EE
+.PP
+Nur JPG-Dateien verarbeiten, deren Name nicht mit
+.B sw_
+beginnt:
+.PP
+.EX
+shrink_images \-i bilder \-o out \-f '*.jpg' \-x 'sw_*'
+.EE
+.SH RÜCKGABEWERT
+.B 0
+bei erfolgreicher Ausführung,
+.B 1
+bei ungültigen Optionen, fehlenden Voraussetzungen oder nicht
+verwendbaren
+Verzeichnissen.
+.SH VORAUSSETZUNGEN
+ImageMagick mit dem Befehl
+.B magick
+muss installiert und über den Suchpfad der Shell erreichbar sein.
+.SH INSTALLATION VON IMAGEMAGICK
+Unter macOS kann ImageMagick mit Homebrew installiert werden:
+.PP
+.EX
+brew install imagemagick
+.EE
+.PP
+Unter Ubuntu und Debian wird das Paket mit APT installiert:
+.PP
+.EX
+sudo apt install imagemagick
+.EE
+.PP
+Unter Fedora wird das Paket mit DNF installiert:
+.PP
+.EX
+sudo dnf install ImageMagick
+.EE
+.PP
+Nach der Installation kann geprüft werden, ob der benötigte Befehl
+erreichbar ist:
+.PP
+.EX
+magick \-version
+.EE
+.SH HINWEISE
+Es empfiehlt sich, einen neuen Aufruf zuerst mit
+.B \-\-dry-run
+zu testen. So lässt sich die erwartete Platzersparnis prüfen,
+bevor
+Dateien geschrieben werden.
+.SH SIEHE AUCH
+.BR magick (1)
